@@ -23,7 +23,8 @@ async fn main() -> Result<()> {
         SELECT command_line
         FROM history
         WHERE session_id = ?
-        ORDER BY id DESC
+        GROUP BY command_line
+        ORDER BY MAX(id) DESC
         "#,
     )
     .bind(args.session)

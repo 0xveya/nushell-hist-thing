@@ -2,15 +2,23 @@ use std::io::{Write, stdout};
 
 use crossterm::event::KeyCode;
 use crossterm::{
+    cursor,
     event::{self, Event, KeyEvent, KeyModifiers},
     execute,
     terminal::{Clear, ClearType, enable_raw_mode},
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SearchDirection {
+    Backward,
+    Forward,
+}
+
 pub fn run_search(items: Vec<String>) -> Option<String> {
     let mut query = String::new();
+    let mut cursor_idx = 0usize;
     let mut index = 0usize;
-
+    let mut direction = SearchDirection::Backward;
     let mut out = stdout();
 
     let (width, _) = crossterm::terminal::size().unwrap_or((80, 24));
@@ -20,16 +28,29 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
         let current_item = if query.is_empty() {
             ""
         } else {
-            items
-                .iter()
-                .skip(index)
-                .find(|cmd| cmd.contains(&query))
-                .map(|s| s.as_str())
-                .unwrap_or("<no match>")
+            match direction {
+                SearchDirection::Backward => items
+                    .iter()
+                    .filter(|cmd| cmd.contains(&query))
+                    .nth(index)
+                    .map(|s| s.as_str())
+                    .unwrap_or("<no match>"),
+                SearchDirection::Forward => items
+                    .iter()
+                    .rev()
+                    .filter(|cmd| cmd.contains(&query))
+                    .nth(index)
+                    .map(|s| s.as_str())
+                    .unwrap_or("<no match>"),
+            }
         };
 
         let width = width as usize;
-        let prefix = format!("(reverse-i-search)`{}`: ", query);
+        let prefix_label = match direction {
+            SearchDirection::Backward => "(reverse-i-search)",
+            SearchDirection::Forward => "(forward-i-search)",
+        };
+        let prefix = format!("{}`{}`: ", prefix_label, query);
         let available_space = width.saturating_sub(prefix.len());
 
         let display_item = if current_item.len() > available_space {
@@ -40,10 +61,13 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
 
         execute!(out, Clear(ClearType::CurrentLine)).ok();
         print!("\r{}{}", prefix, display_item);
+        if let Ok((_, row)) = cursor::position() {
+            let query_chars_before_cursor = query[..cursor_idx].chars().count();
+            let target_col = (19 + query_chars_before_cursor) as u16;
+
+            execute!(out, cursor::MoveTo(target_col, row)).ok();
+        }
         out.flush().ok();
-        // make ts multile so after C-s it says inront or back if u do things
-        // also make exit func for the things that exit
-        // also i think any textmovenet doenst exit only things that kill or apply exit
 
         if let Event::Key(KeyEvent {
             code, modifiers, ..
@@ -55,35 +79,74 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
             match (code, ctrl, alt) {
                 // --- query editing ---
                 (KeyCode::Char(c), false, false) => {
-                    query.push(c);
+                    query.insert(cursor_idx, c);
+                    cursor_idx += c.len_utf8();
                     index = 0;
                 }
                 (KeyCode::Backspace, ..) => {
-                    query.pop();
-                    index = 0;
+                    if cursor_idx > 0
+                        && let Some((prev_idx, _)) = query[..cursor_idx].char_indices().next_back()
+                    {
+                        query.remove(prev_idx);
+                        cursor_idx = prev_idx;
+                        index = 0;
+                    }
                 }
                 (KeyCode::Char('w'), true, _) => {
-                    delete_word(&mut query);
+                    delete_word_left(&mut query, &mut cursor_idx);
                     index = 0;
                 }
-                (KeyCode::Char('u'), true, _) => { /* nuke left of cursor */ }
+                (KeyCode::Char('u'), true, _) => {
+                    delete_left(&mut query, &mut cursor_idx);
+                    index = 0;
+                }
 
                 // --- cursor movement ---
-                (KeyCode::Left, false, false) | (KeyCode::Char('b'), true, false) => { /* left */ }
-                (KeyCode::Right, false, false) | (KeyCode::Char('f'), true, false) => { /* right */
+                (KeyCode::Left, false, false) | (KeyCode::Char('b'), true, false) => {
+                    if let Some((prev_idx, _)) = query[..cursor_idx].char_indices().next_back() {
+                        cursor_idx = prev_idx;
+                    }
                 }
-                (KeyCode::Left, true, false) | (KeyCode::Char('b'), false, true) => { /* word left */
+                (KeyCode::Right, false, false) | (KeyCode::Char('f'), true, false) => {
+                    if let Some((next_idx, _)) = query[cursor_idx..].char_indices().nth(1) {
+                        cursor_idx += next_idx;
+                    } else if cursor_idx < query.len() {
+                        cursor_idx = query.len();
+                    }
                 }
-                (KeyCode::Right, true, false) | (KeyCode::Char('f'), false, true) => { /* word right */
+                (KeyCode::Left, true, false) | (KeyCode::Char('b'), false, true) => {
+                    if let Some((prev_idx, _)) = query[..cursor_idx].char_indices().next_back() {
+                        cursor_idx = prev_idx;
+                    }
                 }
-                (KeyCode::Home, ..) | (KeyCode::Char('a'), true, _) => { /* line start */ }
-                (KeyCode::End, ..) | (KeyCode::Char('e'), true, _) => { /* line end */ }
+                (KeyCode::Right, true, false) | (KeyCode::Char('f'), false, true) => {
+                    if let Some((next_idx, _)) = query[cursor_idx..].char_indices().nth(1) {
+                        cursor_idx += next_idx;
+                    } else if cursor_idx < query.len() {
+                        cursor_idx = query.len();
+                    }
+                }
+                (KeyCode::Home, ..) | (KeyCode::Char('a'), true, _) => {
+                    cursor_idx = 0;
+                }
+                (KeyCode::End, ..) | (KeyCode::Char('e'), true, _) => {
+                    cursor_idx = query.len();
+                }
 
                 // --- search navigation ---
-                (KeyCode::Char('r'), true, _) => { /* prev match */ }
-                (KeyCode::Char('s'), true, _) => { /* next match */ }
-                (KeyCode::Up, ..) => {
-                    index = index.saturating_add(1);
+                (KeyCode::Char('r'), true, _) | (KeyCode::Up, false, false) => {
+                    if direction == SearchDirection::Backward {
+                        index = index.saturating_add(1);
+                    } else {
+                        direction = SearchDirection::Backward;
+                    }
+                }
+                (KeyCode::Char('s'), true, _) | (KeyCode::Down, false, false) => {
+                    if direction == SearchDirection::Forward {
+                        index = index.saturating_sub(1);
+                    } else {
+                        direction = SearchDirection::Forward;
+                    }
                 }
 
                 // --- accept ---
@@ -122,25 +185,35 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
     }
 }
 
-fn delete_word(s: &mut String) {
-    let trimmed = s.trim_end();
-    if trimmed.is_empty() {
-        s.clear();
+fn delete_word_left(s: &mut String, cursor_pos: &mut usize) {
+    let pos = *cursor_pos;
+    if pos == 0 || pos > s.len() || !s.is_char_boundary(pos) {
         return;
     }
 
-    let mut chars = trimmed.char_indices().rev();
+    let left_side = &s[..pos];
+    let mut chars = left_side.char_indices().rev();
 
     if let Some((_, last_char)) = chars.next() {
         let looks_for_alphanumeric = last_char.is_alphanumeric();
+        let mut boundary = 0;
 
         for (idx, ch) in chars {
             if ch.is_alphanumeric() != looks_for_alphanumeric {
-                s.truncate(idx + ch.len_utf8());
-                return;
+                boundary = idx + ch.len_utf8();
+                break;
             }
         }
-    }
 
-    s.clear();
+        s.drain(boundary..pos);
+        *cursor_pos = boundary;
+    }
+}
+
+fn delete_left(s: &mut String, cursor_pos: &mut usize) {
+    let pos = *cursor_pos;
+    if pos <= s.len() && s.is_char_boundary(pos) {
+        s.drain(0..pos);
+        *cursor_pos = 0;
+    }
 }
