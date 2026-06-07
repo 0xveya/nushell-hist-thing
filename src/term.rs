@@ -1,9 +1,10 @@
 use std::io::{Write, stdout};
 
+use crossterm::event::KeyCode;
 use crossterm::{
     event::{self, Event, KeyEvent, KeyModifiers},
     execute,
-    terminal::{Clear, ClearType, disable_raw_mode, enable_raw_mode},
+    terminal::{Clear, ClearType, enable_raw_mode},
 };
 
 pub fn run_search(items: Vec<String>) -> Option<String> {
@@ -40,59 +41,54 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
         execute!(out, Clear(ClearType::CurrentLine)).ok();
         print!("\r{}{}", prefix, display_item);
         out.flush().ok();
+        // make ts multile so after C-s it says inront or back if u do things
+        // also make exit func for the things that exit
+        // also i think any textmovenet doenst exit only things that kill or apply exit
 
-        if let Event::Key(key) = event::read().ok()? {
-            match key {
-                KeyEvent {
-                    code: event::KeyCode::Char('w'),
-                    modifiers: KeyModifiers::CONTROL,
-                    ..
-                } => {
-                    query.clear();
-                    index = 0;
-                }
+        if let Event::Key(KeyEvent {
+            code, modifiers, ..
+        }) = event::read().ok()?
+        {
+            let ctrl = modifiers.contains(KeyModifiers::CONTROL);
+            let alt = modifiers.contains(KeyModifiers::ALT);
 
-                KeyEvent {
-                    code: event::KeyCode::Char(c),
-                    modifiers: KeyModifiers::NONE,
-                    ..
-                }
-                | KeyEvent {
-                    code: event::KeyCode::Char(c),
-                    modifiers: KeyModifiers::SHIFT,
-                    ..
-                } => {
+            match (code, ctrl, alt) {
+                // --- query editing ---
+                (KeyCode::Char(c), false, false) => {
                     query.push(c);
                     index = 0;
                 }
-
-                KeyEvent {
-                    code: event::KeyCode::Backspace,
-                    ..
-                } => {
+                (KeyCode::Backspace, ..) => {
                     query.pop();
                     index = 0;
                 }
+                (KeyCode::Char('w'), true, _) => {
+                    delete_word(&mut query);
+                    index = 0;
+                }
+                (KeyCode::Char('u'), true, _) => { /* nuke left of cursor */ }
 
-                KeyEvent {
-                    code: event::KeyCode::Up,
-                    ..
-                } => {
+                // --- cursor movement ---
+                (KeyCode::Left, false, false) | (KeyCode::Char('b'), true, false) => { /* left */ }
+                (KeyCode::Right, false, false) | (KeyCode::Char('f'), true, false) => { /* right */
+                }
+                (KeyCode::Left, true, false) | (KeyCode::Char('b'), false, true) => { /* word left */
+                }
+                (KeyCode::Right, true, false) | (KeyCode::Char('f'), false, true) => { /* word right */
+                }
+                (KeyCode::Home, ..) | (KeyCode::Char('a'), true, _) => { /* line start */ }
+                (KeyCode::End, ..) | (KeyCode::Char('e'), true, _) => { /* line end */ }
+
+                // --- search navigation ---
+                (KeyCode::Char('r'), true, _) => { /* prev match */ }
+                (KeyCode::Char('s'), true, _) => { /* next match */ }
+                (KeyCode::Up, ..) => {
                     index = index.saturating_add(1);
                 }
 
-                KeyEvent {
-                    code: event::KeyCode::Down,
-                    ..
-                } => {
-                    index = index.saturating_sub(1);
-                }
-
-                KeyEvent {
-                    code: event::KeyCode::Enter,
-                    ..
-                } => {
-                    let _ = disable_raw_mode();
+                // --- accept ---
+                (KeyCode::Enter, ..) => {
+                    let _ = crossterm::terminal::disable_raw_mode();
                     println!();
                     return if query.is_empty() || current_item == "<no match>" {
                         None
@@ -100,12 +96,22 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
                         Some(current_item.to_string())
                     };
                 }
+                (KeyCode::Tab, ..) => {
+                    let _ = crossterm::terminal::disable_raw_mode();
+                    println!();
+                    return if query.is_empty() || current_item.is_empty() {
+                        None
+                    } else {
+                        Some(current_item.to_string())
+                    };
+                }
 
-                KeyEvent {
-                    code: event::KeyCode::Esc,
-                    ..
-                } => {
-                    let _ = disable_raw_mode();
+                // --- exit ---
+                (KeyCode::Esc, ..)
+                | (KeyCode::Down, ..)
+                | (KeyCode::Char('c'), true, _)
+                | (KeyCode::Char('g'), true, _) => {
+                    let _ = crossterm::terminal::disable_raw_mode();
                     println!();
                     return None;
                 }
@@ -114,4 +120,27 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
             }
         }
     }
+}
+
+fn delete_word(s: &mut String) {
+    let trimmed = s.trim_end();
+    if trimmed.is_empty() {
+        s.clear();
+        return;
+    }
+
+    let mut chars = trimmed.char_indices().rev();
+
+    if let Some((_, last_char)) = chars.next() {
+        let looks_for_alphanumeric = last_char.is_alphanumeric();
+
+        for (idx, ch) in chars {
+            if ch.is_alphanumeric() != looks_for_alphanumeric {
+                s.truncate(idx + ch.len_utf8());
+                return;
+            }
+        }
+    }
+
+    s.clear();
 }
