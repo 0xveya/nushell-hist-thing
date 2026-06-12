@@ -10,6 +10,12 @@ struct Args {
 
     #[arg(long)]
     session: i64,
+
+    #[arg(long, default_value = "(forward-i-search)")]
+    forward_format: String,
+
+    #[arg(long, default_value = "(reverse-i-search)")]
+    backward_format: String,
 }
 
 #[tokio::main]
@@ -31,8 +37,14 @@ async fn main() -> Result<()> {
     .fetch_all(&pool)
     .await?;
 
-    let item = term::run_search(items);
-    eprintln!("{:?}", item.unwrap());
+    let cfg = term::SearchCfg {
+        forward_format: args.forward_format,
+        backward_format: args.backward_format,
+    };
+
+    if let Some(item) = term::run_search(items, cfg) {
+        eprintln!("{}", item);
+    }
 
     Ok(())
 }

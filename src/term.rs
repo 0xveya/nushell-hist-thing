@@ -1,5 +1,10 @@
 use std::io::{Write, stdout};
 
+pub struct SearchCfg {
+    pub forward_format: String,
+    pub backward_format: String,
+}
+
 use crossterm::event::KeyCode;
 use crossterm::{
     cursor,
@@ -14,7 +19,7 @@ enum SearchDirection {
     Forward,
 }
 
-pub fn run_search(items: Vec<String>) -> Option<String> {
+pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
     let mut query = String::new();
     let mut cursor_idx = 0usize;
     let mut index = 0usize;
@@ -47,8 +52,8 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
 
         let width = width as usize;
         let prefix_label = match direction {
-            SearchDirection::Backward => "(reverse-i-search)",
-            SearchDirection::Forward => "(forward-i-search)",
+            SearchDirection::Backward => cfg.backward_format.as_str(),
+            SearchDirection::Forward => cfg.forward_format.as_str(),
         };
         let prefix = format!("{}`{}`: ", prefix_label, query);
         let available_space = width.saturating_sub(prefix.len());
@@ -152,16 +157,16 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
                 // --- accept ---
                 (KeyCode::Enter, ..) => {
                     let _ = crossterm::terminal::disable_raw_mode();
-                    println!();
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
                     return if query.is_empty() || current_item == "<no match>" {
                         None
                     } else {
-                        Some(current_item.to_string())
+                        Some(format!("__execute__:{}", current_item))
                     };
                 }
                 (KeyCode::Tab, ..) => {
                     let _ = crossterm::terminal::disable_raw_mode();
-                    println!();
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
                     return if query.is_empty() || current_item.is_empty() {
                         None
                     } else {
@@ -175,7 +180,7 @@ pub fn run_search(items: Vec<String>) -> Option<String> {
                 | (KeyCode::Char('c'), true, _)
                 | (KeyCode::Char('g'), true, _) => {
                     let _ = crossterm::terminal::disable_raw_mode();
-                    println!();
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
                     return None;
                 }
 
