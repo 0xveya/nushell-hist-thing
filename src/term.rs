@@ -26,9 +26,10 @@ pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
     let mut direction = SearchDirection::Backward;
     let mut out = stdout();
 
-    let (width, _) = crossterm::terminal::size().unwrap_or((80, 24));
+    let (width, _) = crossterm::terminal::size().expect("failed to get terminal size");
 
-    enable_raw_mode().ok()?;
+    enable_raw_mode().expect("failed to enable raw mode");
+
     loop {
         let current_item = if query.is_empty() {
             ""
@@ -64,19 +65,26 @@ pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
             current_item.to_string()
         };
 
-        execute!(out, Clear(ClearType::CurrentLine)).ok();
-        print!("\r{}{}", prefix, display_item);
+        execute!(out, Clear(ClearType::CurrentLine)).expect("failed to clear current line");
+
+        write!(out, "\r{}{}", prefix, display_item).expect("failed to write prompt");
+
         if let Ok((_, row)) = cursor::position() {
             let query_chars_before_cursor = query[..cursor_idx].chars().count();
-            let target_col = (19 + query_chars_before_cursor) as u16;
 
-            execute!(out, cursor::MoveTo(target_col, row)).ok();
+            let prefix_offset = prefix_label.chars().count() + 1;
+            let target_col = (prefix_offset + query_chars_before_cursor) as u16;
+
+            execute!(out, cursor::MoveTo(target_col, row)).expect("failed to move cursor");
         }
-        out.flush().ok();
+
+        out.flush().expect("failed to flush stdout");
+
+        let event = event::read().expect("failed to read terminal event");
 
         if let Event::Key(KeyEvent {
             code, modifiers, ..
-        }) = event::read().ok()?
+        }) = event
         {
             let ctrl = modifiers.contains(KeyModifiers::CONTROL);
             let alt = modifiers.contains(KeyModifiers::ALT);
@@ -156,8 +164,9 @@ pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
 
                 // --- accept ---
                 (KeyCode::Enter, ..) => {
-                    let _ = crossterm::terminal::disable_raw_mode();
-                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
+                    crossterm::terminal::disable_raw_mode().expect("failed to disable raw mode");
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine))
+                        .expect("failed to clear line");
                     return if query.is_empty() || current_item == "<no match>" {
                         None
                     } else {
@@ -165,13 +174,19 @@ pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
                     };
                 }
                 (KeyCode::Tab, ..) => {
-                    let _ = crossterm::terminal::disable_raw_mode();
-                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
+                    crossterm::terminal::disable_raw_mode().expect("failed to disable raw mode");
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine))
+                        .expect("failed to clear line");
                     return if query.is_empty() || current_item.is_empty() {
                         None
                     } else {
                         Some(current_item.to_string())
                     };
+                }
+                (KeyCode::Char('l'), true, _) => {
+                    execute!(out, cursor::MoveTo(0, 0)).expect("failed to move cursor");
+                    execute!(out, Clear(ClearType::FromCursorDown))
+                        .expect("failed to clear screen");
                 }
 
                 // --- exit ---
@@ -179,8 +194,9 @@ pub fn run_search(items: Vec<String>, cfg: SearchCfg) -> Option<String> {
                 | (KeyCode::Down, ..)
                 | (KeyCode::Char('c'), true, _)
                 | (KeyCode::Char('g'), true, _) => {
-                    let _ = crossterm::terminal::disable_raw_mode();
-                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine)).ok();
+                    crossterm::terminal::disable_raw_mode().expect("failed to disable raw mode");
+                    execute!(out, cursor::MoveToColumn(0), Clear(ClearType::CurrentLine))
+                        .expect("failed to clear line");
                     return None;
                 }
 
